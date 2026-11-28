@@ -1,2 +1,43 @@
-# Rust-3D-Cam-studio
-A Vibe coded application for making cnc tool paths
+# Rust 3D Relief & 2D/PCB CAM
+
+A fast, standalone desktop CAM (Computer-Aided Manufacturing) application and GRBL/FluidNC G-code sender written in Rust. Built with an interactive OpenGL 3D toolpath simulator, multi-threaded R-tree drop-cutter geometry, and a 2D Euclidean Distance Transform engine.
+
+## Features
+
+* **3D Relief Finishing:** Multi-threaded ball-nose drop-cutter engine using an `rstar` spatial R-tree, adaptive scanline subdivision, and Ramer-Douglas-Peucker (RDP) path simplification. Supports `0°` parallel, `45°` diagonal, and `0°/90°` cross-hatch raster patterns.
+* **3D Waterline Roughing:** Flat-endmill heightfield generation with configurable stock-to-leave, Z stepdown, and concentric offset clearing loops.
+* **4-Axis Rotary Carving:** Continuous cylindrical toolpath generation with selectable model axis (`X`, `Y`, or `Z`) and `A` (degrees) or `Y`-mapped G-code output.
+* **2D Pocket Milling:** Imports `.svg` (Inkscape) and `.dxf` vector files, automatically handling closed contours and interior islands via an Even-Odd rasterizer and 2D Euclidean Distance Transform.
+* **PCB Trace Isolation, Cutout & Drilling:**
+  * **Trace Isolation:** Parses KiCad RS-274X Gerber files (`.gbr`, `.gtl`, `.gbl`) and Inkscape `.svg` layouts to generate single or multi-pass V-bit isolation contours, including an X-mirror toggle for bottom layers.
+  * **Board Cutout:** Perimeter routing with multi-pass Z stepdowns from `Edge.Cuts` Gerber or SVG files.
+  * **Hole Drilling:** Parses KiCad Excellon drill files (`.drl`), optimizes hole order via nearest-neighbor routing, filters by drill tool (`T1`, `T2`, etc.), and emits GRBL-safe peck-drilling cycles.
+* **Interactive 3D Viewport & Simulator:** Real-time 3D mesh and toolpath preview (`three-d` + `egui`) with scrubbable playback simulation.
+* **Built-in GRBL / FluidNC Sender:** Direct USB serial streaming with character-counting RX buffer flow control, live DRO coordinates, jogging controls, zeroing, homing (`$H`), hold (`!`), resume (`~`), and soft reset (`Ctrl-X`).
+
+## Building & Running
+
+### Prerequisites
+* [Rust & Cargo](https://rustup.rs) (2021 edition or newer)
+* Linux serial port permissions (if connecting to a CNC controller over USB):
+  ```bash
+  sudo usermod -a -G dialout \$USER
+  ```
+
+### Compile and Launch
+```bash
+git clone https://github.com
+cd rust_3D_relief_cam
+cargo run --release
+```
+
+*(Note: `Cargo.toml` enables `opt-level = 2` for dev builds and `opt-level = 3` for dependencies so R-tree ray/drop-cutter math stays responsive even during debug builds.)*
+
+## Safety Disclaimer
+
+Always verify generated G-code in the 3D simulator and run an air-cut above your workpiece before machining. Ensure your Safe Z height, feed rates, plunge rates, and work zero (`G54`) match your machine's limits and tooling.
+
+## License
+
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+
