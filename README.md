@@ -1,6 +1,7 @@
+
 # Rust 3D Relief & 2D/PCB CAM
 <img width="1915" height="1003" alt="2026-11-28_07-10" src="https://github.com/user-attachments/assets/dda1db65-94a0-44c5-b3bd-8bfd87c0a0fc" />
-
+<img width="1266" height="795" alt="2026-11-28_07-49" src="https://github.com/user-attachments/assets/186f2d6b-7444-4d4a-9cdd-2eca420817c4" />
 
 A fast, standalone desktop CAM (Computer-Aided Manufacturing) application and GRBL/FluidNC G-code sender written in Rust. Built with an interactive OpenGL 3D toolpath simulator, multi-threaded R-tree drop-cutter geometry, and a 2D Euclidean Distance Transform engine.
 
