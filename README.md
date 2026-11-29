@@ -1,3 +1,6 @@
+Update: fixed rotary tool path not being generated correctly and added an option for spiral path
+fixed pad shape too path not being properly generated when gerber files were loaded.
+fixed UI laggy and slow when small step over and tool size values were selected.
 
 # Rust 3D Relief & 2D/PCB CAM
 <img width="1915" height="1003" alt="2026-11-28_07-10" src="https://github.com/user-attachments/assets/dda1db65-94a0-44c5-b3bd-8bfd87c0a0fc" />
