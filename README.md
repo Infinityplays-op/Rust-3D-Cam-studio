@@ -6,7 +6,8 @@ fixed UI laggy and slow when small step over and tool size values were selected.
 
 # Rust 3D Relief & 2D/PCB CAM
 <img width="1279" height="827" alt="2026-11-29_15-06" src="https://github.com/user-attachments/assets/3f895b38-086a-4f53-997f-feafbbc0ae6b" />
-<img width="1266" height="795" alt="2026-11-28_07-49" src="https://github.com/user-attachments/assets/186f2d6b-7444-4d4a-9cdd-2eca420817c4" />
+<img width="1277" height="820" alt="2026-11-29_15-03" src="https://github.com/user-attachments/assets/363f9aa6-23fc-412c-96b1-7b21a96a63a0" />
+
 
 A fast, standalone desktop CAM (Computer-Aided Manufacturing) application and GRBL/FluidNC G-code sender written in Rust. Built with an interactive OpenGL 3D toolpath simulator, multi-threaded R-tree drop-cutter geometry, and a 2D Euclidean Distance Transform engine.
 
