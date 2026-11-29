@@ -2,6 +2,9 @@ use eframe::glow;
 use std::sync::Arc;
 use three_d::*;
 
+const MAX_PREVIEW_G1_SEGMENTS: usize = 80_000;
+const MAX_PREVIEW_G0_SEGMENTS: usize = 15_000;
+
 pub struct CamViewport3D {
     ctx: Context,
     camera: Camera,
@@ -13,6 +16,7 @@ pub struct CamViewport3D {
     g1_transforms: Vec<Mat4>,
     g0_transforms: Vec<Mat4>,
     g1_endpoints: Vec<Vec3>,
+    last_visible_count: usize,
     cutter_marker: Gm<Mesh, ColorMaterial>,
     show_cutter: bool,
     key_light: DirectionalLight,
@@ -62,6 +66,7 @@ impl CamViewport3D {
             g1_transforms: Vec::new(),
             g0_transforms: Vec::new(),
             g1_endpoints: Vec::new(),
+            last_visible_count: usize::MAX,
             cutter_marker,
             show_cutter: false,
             key_light,
@@ -72,6 +77,7 @@ impl CamViewport3D {
     pub fn handle_camera_events(&mut self, events: &mut [Event]) {
         self.control.handle_events(&mut self.camera, events);
     }
+
     pub fn pan_camera(&mut self, delta_px: Vec2) {
         let pos = self.camera.position();
         let target = self.camera.target();
@@ -83,7 +89,6 @@ impl CamViewport3D {
 
         let dist = (target - pos).magnitude().max(1.0);
         let vp_h = self.camera.viewport().height.max(1) as f32;
-        // Scale pan speed to match world units per pixel at the target plane
         let scale = (2.0 * dist * (0.5 * 45.0_f32.to_radians()).tan()) / vp_h;
 
         let offset = (-right * delta_px.x + cam_up * delta_px.y) * scale;
@@ -130,9 +135,25 @@ impl CamViewport3D {
     }
 
     pub fn set_toolpaths(&mut self, g1_segments: &[(Vec3, Vec3)], g0_segments: &[(Vec3, Vec3)]) {
-        self.g1_transforms = compute_segment_transforms(g1_segments, 0.06);
-        self.g0_transforms = compute_segment_transforms(g0_segments, 0.04);
-        self.g1_endpoints = g1_segments.iter().map(|&(_, b)| b).collect();
+        self.g1_transforms =
+            compute_decimated_transforms(g1_segments, 0.05, MAX_PREVIEW_G1_SEGMENTS);
+        self.g0_transforms =
+            compute_decimated_transforms(g0_segments, 0.035, MAX_PREVIEW_G0_SEGMENTS);
+        self.g1_endpoints = decimate_endpoints(g1_segments, MAX_PREVIEW_G1_SEGMENTS);
+        self.last_visible_count = usize::MAX;
+
+        // Allocate GPU InstancedMeshes once
+        self.g1_lines = create_instanced_cylinders(
+            &self.ctx,
+            &self.g1_transforms,
+            Srgba::new(0, 230, 255, 255),
+        );
+        self.g0_lines = create_instanced_cylinders(
+            &self.ctx,
+            &self.g0_transforms,
+            Srgba::new(255, 65, 65, 190),
+        );
+
         self.set_scrub_progress(1.0, 3.175);
     }
 
@@ -147,19 +168,17 @@ impl CamViewport3D {
         }
 
         let count = ((total as f32) * frac).round() as usize;
-        let visible_g1 = self.g1_transforms.get(0..count).unwrap_or(&[]);
 
-        self.g1_lines =
-            create_instanced_cylinders(&self.ctx, visible_g1, Srgba::new(0, 230, 255, 255));
-
-        if count >= total {
-            self.g0_lines = create_instanced_cylinders(
-                &self.ctx,
-                &self.g0_transforms,
-                Srgba::new(255, 65, 65, 190),
-            );
-        } else {
-            self.g0_lines = None;
+        // Only update GPU instance buffer when the visible segment count actually changes
+        if count != self.last_visible_count {
+            self.last_visible_count = count;
+            if let Some(ref mut g1) = self.g1_lines {
+                let visible = self.g1_transforms.get(0..count).unwrap_or(&[]);
+                g1.set_instances(&Instances {
+                    transformations: visible.to_vec(),
+                    ..Default::default()
+                });
+            }
         }
 
         if count > 0 {
@@ -178,7 +197,6 @@ impl CamViewport3D {
     pub fn paint(&mut self, viewport: Viewport) {
         self.camera.set_viewport(viewport);
 
-        // Full framebuffer dimensions so three_d doesn't clip at viewport.width
         let fb_width = (viewport.x.max(0) as u32) + viewport.width;
         let fb_height = (viewport.y.max(0) as u32) + viewport.height;
 
@@ -192,11 +210,15 @@ impl CamViewport3D {
         if let Some(ref triad) = self.origin_triad {
             objects.push(triad);
         }
-        if let Some(ref g1) = self.g1_lines {
-            objects.push(g1);
+        if self.last_visible_count > 0 {
+            if let Some(ref g1) = self.g1_lines {
+                objects.push(g1);
+            }
         }
-        if let Some(ref g0) = self.g0_lines {
-            objects.push(g0);
+        if self.last_visible_count >= self.g1_transforms.len() {
+            if let Some(ref g0) = self.g0_lines {
+                objects.push(g0);
+            }
         }
         if self.show_cutter {
             objects.push(&self.cutter_marker);
@@ -235,9 +257,29 @@ fn build_origin_triad(ctx: &Context, length: f32) -> Option<Gm<InstancedMesh, Co
     Some(Gm::new(instanced, mat))
 }
 
-fn compute_segment_transforms(segments: &[(Vec3, Vec3)], radius: f32) -> Vec<Mat4> {
-    let mut transforms = Vec::with_capacity(segments.len());
-    for &(a, b) in segments {
+fn compute_decimated_transforms(
+    segments: &[(Vec3, Vec3)],
+    radius: f32,
+    max_items: usize,
+) -> Vec<Mat4> {
+    if segments.is_empty() {
+        return Vec::new();
+    }
+    let stride = (segments.len() / max_items.max(1)).max(1);
+    let est_cap = (segments.len() / stride) + 1;
+    let mut transforms = Vec::with_capacity(est_cap);
+
+    let mut i = 0;
+    while i < segments.len() {
+        let Some(&(a, _)) = segments.get(i) else {
+            break;
+        };
+        let end_idx = (i + stride - 1).min(segments.len() - 1);
+        let Some(&(_, b)) = segments.get(end_idx) else {
+            break;
+        };
+        i += stride;
+
         let delta = b - a;
         let len = delta.magnitude();
         if len < 1e-5 {
@@ -252,7 +294,31 @@ fn compute_segment_transforms(segments: &[(Vec3, Vec3)], radius: f32) -> Vec<Mat
     }
     transforms
 }
+fn decimate_endpoints(segments: &[(Vec3, Vec3)], max_items: usize) -> Vec<Vec3> {
+    if segments.is_empty() {
+        return Vec::new();
+    }
+    let stride = (segments.len() / max_items.max(1)).max(1);
+    let est_cap = (segments.len() / stride) + 1;
+    let mut pts: Vec<Vec3> = Vec::with_capacity(est_cap);
 
+    let mut i = 0;
+    while i < segments.len() {
+        let Some(&(a, b1)) = segments.get(i) else {
+            break;
+        };
+        let end_idx = (i + stride - 1).min(segments.len() - 1);
+        let Some(&(a2, b)) = segments.get(end_idx) else {
+            break;
+        };
+        let _ = (b1, a2);
+        i += stride;
+        if (b - a).magnitude() >= 1e-5 {
+            pts.push(b);
+        }
+    }
+    pts
+}
 fn create_instanced_cylinders(
     ctx: &Context,
     transforms: &[Mat4],
@@ -261,21 +327,18 @@ fn create_instanced_cylinders(
     if transforms.is_empty() {
         return None;
     }
-
-    let unit_cyl = CpuMesh::cylinder(6);
+    let unit_cyl = CpuMesh::cylinder(4);
     let instances = Instances {
         transformations: transforms.to_vec(),
         ..Default::default()
     };
-
     let instanced_mesh = InstancedMesh::new(ctx, &instances, &unit_cyl);
-    let material = ColorMaterial::new_transparent(
+    let material = ColorMaterial::new_opaque(
         ctx,
         &CpuMaterial {
             albedo: color,
             ..Default::default()
         },
     );
-
     Some(Gm::new(instanced_mesh, material))
 }
