@@ -5,7 +5,7 @@ use crate::cam::{
         generate_pcb_isolation_toolpath, LoadedDrillFile, LoadedPcbCopper,
     },
     pocket::{generate_2d_pocket_toolpath, LoadedVector2D},
-    rotary::generate_rotary_toolpath,
+    rotary::{generate_rotary_toolpath, RotaryPattern},
     scanline::{emit_multi_pass_gcode, generate_rotated_raster},
     waterline::{generate_waterline_roughing, RoughingMap},
     LoadedMesh, XyOrigin, ZOrigin,
@@ -69,6 +69,7 @@ pub struct CamParams {
     pub rotary_min_radius: f64,
     pub rotary_axis: usize,
     pub rotary_gcode_mode: usize,
+    pub rotary_pattern: RotaryPattern,
     pub feed_rate: f64,
     pub plunge_rate: f64,
     pub safe_z: f64,
@@ -99,6 +100,7 @@ impl Default for CamParams {
             rotary_min_radius: 2.0,
             rotary_axis: 2,
             rotary_gcode_mode: 0,
+            rotary_pattern: RotaryPattern::CircularHelix,
             feed_rate: 1800.0,
             plunge_rate: 600.0,
             safe_z: 5.0,
@@ -580,12 +582,32 @@ impl ReliefCamApp {
                     .flat_map(|&(a, b, c)| [a, b, c])
                     .map(|v| v.y.hypot(v.z))
                     .fold(0.0_f64, f64::max);
-                let ref_r = max_r.max(0.5 * params.tool_diameter).max(1.0);
-                let raw_passes =
-                    ((2.0 * std::f64::consts::PI * ref_r) / params.stepover.max(0.05)).ceil();
-                let est_passes = raw_passes.max(8.0).min(2000.0) as usize;
-                self.total_steps = est_passes;
-                self.status_msg = format!("Generating {} rotary passes...", est_passes);
+
+                let est_steps = match params.rotary_pattern {
+                    RotaryPattern::CircularHelix => {
+                        let span_x = (mesh.max.x - mesh.min.x).max(0.0);
+                        (span_x / params.stepover.max(0.05))
+                            .ceil()
+                            .max(1.0)
+                            .min(2000.0) as usize
+                    }
+                    RotaryPattern::LengthwiseAxial => {
+                        let ref_r = max_r.max(0.5 * params.tool_diameter).max(1.0);
+                        let raw_passes = ((2.0 * std::f64::consts::PI * ref_r)
+                            / params.stepover.max(0.05))
+                        .ceil();
+                        raw_passes.max(8.0).min(2000.0) as usize
+                    }
+                };
+                self.total_steps = est_steps;
+                self.status_msg = match params.rotary_pattern {
+                    RotaryPattern::CircularHelix => {
+                        format!("Generating {} circular rotary turns...", est_steps)
+                    }
+                    RotaryPattern::LengthwiseAxial => {
+                        format!("Generating {} lengthwise rotary passes...", est_steps)
+                    }
+                };
                 std::thread::spawn(move || {
                     let out = generate_rotary_toolpath(
                         &mesh.raw_tris,
@@ -600,6 +622,7 @@ impl ReliefCamApp {
                         params.feed_rate,
                         params.plunge_rate,
                         params.rotary_gcode_mode,
+                        params.rotary_pattern,
                         Some(&progress),
                     );
                     let _ = tx.send(ToolpathResult {
@@ -612,6 +635,7 @@ impl ReliefCamApp {
                     });
                 });
             }
+
             OperationMode::Pocket2D => {
                 let Some(vec2d) = &self.vec2d else {
                     self.is_generating = false;
@@ -1073,6 +1097,19 @@ impl eframe::App for ReliefCamApp {
                         );
                     }
                     OperationMode::Rotary4Axis => {
+                        ui.horizontal(|ui| {
+                            ui.label("Pattern:");
+                            ui.selectable_value(
+                                &mut self.params.rotary_pattern,
+                                RotaryPattern::CircularHelix,
+                                "Circular Helix",
+                            );
+                            ui.selectable_value(
+                                &mut self.params.rotary_pattern,
+                                RotaryPattern::LengthwiseAxial,
+                                "Lengthwise",
+                            );
+                        });
                         let mut axis_changed = false;
                         ui.horizontal(|ui| {
                             ui.label("Model Axis:");
@@ -1095,11 +1132,15 @@ impl eframe::App for ReliefCamApp {
                             ui.selectable_value(&mut self.params.rotary_gcode_mode, 1, "Y (deg)");
                             ui.selectable_value(&mut self.params.rotary_gcode_mode, 2, "Y (arc)");
                         });
+                        let step_label = match self.params.rotary_pattern {
+                            RotaryPattern::CircularHelix => "X Stepover: ",
+                            RotaryPattern::LengthwiseAxial => "Arc Stepover: ",
+                        };
                         ui.add(
                             egui::DragValue::new(&mut self.params.stepover)
                                 .speed(0.01)
                                 .range(0.02..=5.0)
-                                .prefix("Arc Stepover: ")
+                                .prefix(step_label)
                                 .suffix(" mm"),
                         );
                         ui.add(
@@ -1117,6 +1158,7 @@ impl eframe::App for ReliefCamApp {
                                 .suffix(" mm"),
                         );
                     }
+
                     OperationMode::Pocket2D => {
                         ui.add(
                             egui::DragValue::new(&mut self.params.pocket_depth)
