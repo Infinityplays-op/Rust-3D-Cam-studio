@@ -231,6 +231,189 @@ impl LoadedPcbCopper {
 enum ApertureShape {
     Circle(f64),
     Rect(f64, f64),
+    Obround(f64, f64),
+}
+fn eval_macro_expr(expr: &str, args: &[f64]) -> f64 {
+    let mut s = expr.trim().replace('x', "*").replace('X', "*");
+    for i in (1..=args.len()).rev() {
+        let token = format!("${}", i);
+        if let Some(&val) = args.get(i - 1) {
+            if s.contains(&token) {
+                s = s.replace(&token, &format!("({:.8})", val));
+            }
+        }
+    }
+    eval_simple_math(&s).unwrap_or(0.0)
+}
+
+fn eval_simple_math(expr: &str) -> Option<f64> {
+    let s = expr.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if s.starts_with('(') && s.ends_with(')') {
+        let mut depth = 0;
+        let mut fully_wrapped = true;
+        for (idx, ch) in s.char_indices() {
+            if ch == '(' {
+                depth += 1;
+            } else if ch == ')' {
+                depth -= 1;
+                if depth == 0 && idx + ch.len_utf8() < s.len() {
+                    fully_wrapped = false;
+                    break;
+                }
+            }
+        }
+        if fully_wrapped {
+            return eval_simple_math(s.get(1..s.len() - 1).unwrap_or(""));
+        }
+    }
+
+    let mut depth = 0;
+    let bytes = s.as_bytes();
+    for i in (1..bytes.len()).rev() {
+        match bytes.get(i).copied() {
+            Some(b')') => depth += 1,
+            Some(b'(') => depth -= 1,
+            Some(b'+') if depth == 0 => {
+                let lhs = eval_simple_math(s.get(..i).unwrap_or(""))?;
+                let rhs = eval_simple_math(s.get(i + 1..).unwrap_or(""))?;
+                return Some(lhs + rhs);
+            }
+            Some(b'-') if depth == 0 => {
+                let prev = s
+                    .get(..i)
+                    .unwrap_or("")
+                    .trim_end()
+                    .as_bytes()
+                    .last()
+                    .copied();
+                if !matches!(
+                    prev,
+                    Some(b'*') | Some(b'/') | Some(b'+') | Some(b'-') | None
+                ) {
+                    let lhs = eval_simple_math(s.get(..i).unwrap_or(""))?;
+                    let rhs = eval_simple_math(s.get(i + 1..).unwrap_or(""))?;
+                    return Some(lhs - rhs);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    depth = 0;
+    for i in (1..bytes.len()).rev() {
+        match bytes.get(i).copied() {
+            Some(b')') => depth += 1,
+            Some(b'(') => depth -= 1,
+            Some(b'*') if depth == 0 => {
+                let lhs = eval_simple_math(s.get(..i).unwrap_or(""))?;
+                let rhs = eval_simple_math(s.get(i + 1..).unwrap_or(""))?;
+                return Some(lhs * rhs);
+            }
+            Some(b'/') if depth == 0 => {
+                let lhs = eval_simple_math(s.get(..i).unwrap_or(""))?;
+                let rhs = eval_simple_math(s.get(i + 1..).unwrap_or(""))?;
+                return if rhs.abs() > 1e-12 {
+                    Some(lhs / rhs)
+                } else {
+                    Some(0.0)
+                };
+            }
+            _ => {}
+        }
+    }
+
+    let parsed: Result<f64, _> = s.parse();
+    parsed.ok()
+}
+
+fn resolve_macro_bounds(macro_body: &str, args: &[f64]) -> (f64, f64) {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+
+    for block in macro_body.split('*') {
+        let b = block.trim();
+        if b.is_empty() || b.starts_with('0') || b.starts_with('$') {
+            continue;
+        }
+        let parts: Vec<&str> = b.split(',').collect();
+        let prim_res: Result<i32, _> = parts.first().unwrap_or(&"").trim().parse();
+        let prim_code = prim_res.unwrap_or(-1);
+        match prim_code {
+            1 if parts.len() >= 5 => {
+                let r = 0.5 * eval_macro_expr(parts.get(2).unwrap_or(&"0"), args).abs();
+                let cx = eval_macro_expr(parts.get(3).unwrap_or(&"0"), args);
+                let cy = eval_macro_expr(parts.get(4).unwrap_or(&"0"), args);
+                min_x = min_x.min(cx - r);
+                max_x = max_x.max(cx + r);
+                min_y = min_y.min(cy - r);
+                max_y = max_y.max(cy + r);
+            }
+            4 if parts.len() >= 5 => {
+                let n_verts = eval_macro_expr(parts.get(2).unwrap_or(&"0"), args).round() as usize;
+                let rot_deg = parts
+                    .get(3 + (n_verts + 1) * 2)
+                    .map(|s| eval_macro_expr(s, args))
+                    .unwrap_or(0.0);
+                let (sin_r, cos_r) = rot_deg.to_radians().sin_cos();
+                for v in 0..=n_verts {
+                    let xi = 3 + v * 2;
+                    let yi = xi + 1;
+                    if let (Some(&xs), Some(&ys)) = (parts.get(xi), parts.get(yi)) {
+                        let px = eval_macro_expr(xs, args);
+                        let py = eval_macro_expr(ys, args);
+                        let rx = px * cos_r - py * sin_r;
+                        let ry = px * sin_r + py * cos_r;
+                        min_x = min_x.min(rx);
+                        max_x = max_x.max(rx);
+                        min_y = min_y.min(ry);
+                        max_y = max_y.max(ry);
+                    }
+                }
+            }
+            20 | 2 if parts.len() >= 7 => {
+                let half_w = 0.5 * eval_macro_expr(parts.get(2).unwrap_or(&"0"), args).abs();
+                let x1 = eval_macro_expr(parts.get(3).unwrap_or(&"0"), args);
+                let y1 = eval_macro_expr(parts.get(4).unwrap_or(&"0"), args);
+                let x2 = eval_macro_expr(parts.get(5).unwrap_or(&"0"), args);
+                let y2 = eval_macro_expr(parts.get(6).unwrap_or(&"0"), args);
+                min_x = min_x.min(x1.min(x2) - half_w);
+                max_x = max_x.max(x1.max(x2) + half_w);
+                min_y = min_y.min(y1.min(y2) - half_w);
+                max_y = max_y.max(y1.max(y2) + half_w);
+            }
+            21 if parts.len() >= 6 => {
+                let hw = 0.5 * eval_macro_expr(parts.get(2).unwrap_or(&"0"), args).abs();
+                let hh = 0.5 * eval_macro_expr(parts.get(3).unwrap_or(&"0"), args).abs();
+                let cx = eval_macro_expr(parts.get(4).unwrap_or(&"0"), args);
+                let cy = eval_macro_expr(parts.get(5).unwrap_or(&"0"), args);
+                let rot_deg = parts
+                    .get(6)
+                    .map(|s| eval_macro_expr(s, args))
+                    .unwrap_or(0.0);
+                let (sin_r, cos_r) = rot_deg.to_radians().sin_cos();
+                for (dx, dy) in [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)] {
+                    let rx = cx + dx * cos_r - dy * sin_r;
+                    let ry = cy + dx * sin_r + dy * cos_r;
+                    min_x = min_x.min(rx);
+                    max_x = max_x.max(rx);
+                    min_y = min_y.min(ry);
+                    max_y = max_y.max(ry);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if min_x.is_finite() && max_x.is_finite() && min_y.is_finite() && max_y.is_finite() {
+        ((max_x - min_x).max(0.05), (max_y - min_y).max(0.05))
+    } else {
+        (0.4, 0.4)
+    }
 }
 
 fn parse_gerber_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
@@ -239,6 +422,7 @@ fn parse_gerber_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
     let mut is_inch = false;
     let mut x_dec: usize = 6;
     let mut y_dec: usize = 6;
+    let mut macros: HashMap<String, String> = HashMap::new();
     let mut apertures: HashMap<i32, ApertureShape> = HashMap::new();
     let mut current_ap: i32 = 10;
     let mut cur_x: f64 = 0.0;
@@ -247,14 +431,35 @@ fn parse_gerber_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
     let mut region_mode = false;
     let mut region_pts: Loop2D = Vec::new();
 
+    let mut in_ext_block = false;
+    let mut ext_buf = String::new();
+
     for raw_line in text.lines() {
         let line = raw_line.trim();
         if line.is_empty() {
             continue;
         }
 
-        if line.starts_with('%') {
-            let clean = line.trim_matches('%').trim_end_matches('*');
+        if in_ext_block || line.starts_with('%') {
+            if !in_ext_block {
+                ext_buf.clear();
+                let after_open = line.trim_start_matches('%');
+                if let Some(before_close) = after_open.strip_suffix('%') {
+                    ext_buf.push_str(before_close);
+                } else {
+                    ext_buf.push_str(after_open);
+                    in_ext_block = true;
+                    continue;
+                }
+            } else if let Some(before_close) = line.strip_suffix('%') {
+                ext_buf.push_str(before_close);
+                in_ext_block = false;
+            } else {
+                ext_buf.push_str(line);
+                continue;
+            }
+
+            let clean = ext_buf.trim().trim_end_matches('*');
             if clean == "MOIN" {
                 is_inch = true;
             } else if clean == "MOMM" {
@@ -269,6 +474,10 @@ fn parse_gerber_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
                     if let Some(d_char) = fs_spec.chars().nth(y_pos + 2) {
                         y_dec = d_char.to_digit(10).unwrap_or(6) as usize;
                     }
+                }
+            } else if let Some(am_spec) = clean.strip_prefix("AM") {
+                if let Some((name, body)) = am_spec.split_once('*') {
+                    macros.insert(name.trim().to_string(), body.to_string());
                 }
             } else if let Some(add_spec) = clean.strip_prefix("ADD") {
                 let digits_end = add_spec
@@ -296,17 +505,34 @@ fn parse_gerber_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
                         let h_val: f64 = parts.next().unwrap_or("0").parse().unwrap_or(w_val);
                         apertures.insert(
                             code,
-                            ApertureShape::Rect(w_val * unit_mul, h_val * unit_mul),
+                            ApertureShape::Obround(w_val * unit_mul, h_val * unit_mul),
                         );
                     } else if let Some(params_str) = rest.strip_prefix("P,") {
                         let first_param = params_str.split('X').next().unwrap_or("0");
                         let dia_val: f64 = first_param.parse().unwrap_or(0.0);
                         apertures.insert(code, ApertureShape::Circle(dia_val * unit_mul));
+                    } else {
+                        let (macro_name, params_str) = rest.split_once(',').unwrap_or((rest, ""));
+                        let mut args: Vec<f64> = Vec::new();
+                        if !params_str.is_empty() {
+                            for p in params_str.split('X') {
+                                let val_res: Result<f64, _> = p.trim().parse();
+                                args.push(val_res.unwrap_or(0.0));
+                            }
+                        }
+                        if let Some(body) = macros.get(macro_name.trim()) {
+                            let (w_val, h_val) = resolve_macro_bounds(body, &args);
+                            apertures.insert(
+                                code,
+                                ApertureShape::Rect(w_val * unit_mul, h_val * unit_mul),
+                            );
+                        }
                     }
                 }
             }
             continue;
         }
+
         for cmd in line.split('*') {
             let c = cmd.trim();
             if c.is_empty() || c.starts_with("G04") {
@@ -342,10 +568,12 @@ fn parse_gerber_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
                     continue;
                 }
             }
+
             let unit_mul = if is_inch { 25.4 } else { 1.0 };
             let mut next_x = cur_x;
             let mut next_y = cur_y;
             let mut op_d = 0;
+
             if let Some(x_idx) = c.find('X') {
                 let tail = c.get(x_idx + 1..).unwrap_or("");
                 let end = tail
@@ -373,8 +601,10 @@ fn parse_gerber_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
             } else if c.ends_with("D03") || c.ends_with("D3") {
                 op_d = 3;
             }
+
             let p0 = DVec2::new(cur_x, cur_y);
             let p1 = DVec2::new(next_x, next_y);
+
             if region_mode {
                 if op_d == 2 {
                     if region_pts.len() >= 3 {
@@ -399,7 +629,9 @@ fn parse_gerber_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
                     1 => {
                         let r = match ap {
                             ApertureShape::Circle(d) => 0.5 * d,
-                            ApertureShape::Rect(w, h) => 0.5 * w.min(h),
+                            ApertureShape::Rect(w, h) | ApertureShape::Obround(w, h) => {
+                                0.5 * w.min(h)
+                            }
                         };
                         primitives.push(CopperPrimitive::Capsule {
                             a: p0,
@@ -421,6 +653,25 @@ fn parse_gerber_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
                                 half_h: (0.5 * h).max(0.02),
                             });
                         }
+                        ApertureShape::Obround(w, h) => {
+                            if w >= h {
+                                let r = (0.5 * h).max(0.02);
+                                let half_span = (0.5 * (w - h)).max(0.0);
+                                primitives.push(CopperPrimitive::Capsule {
+                                    a: p1 - DVec2::new(half_span, 0.0),
+                                    b: p1 + DVec2::new(half_span, 0.0),
+                                    radius: r,
+                                });
+                            } else {
+                                let r = (0.5 * w).max(0.02);
+                                let half_span = (0.5 * (h - w)).max(0.0);
+                                primitives.push(CopperPrimitive::Capsule {
+                                    a: p1 - DVec2::new(0.0, half_span),
+                                    b: p1 + DVec2::new(0.0, half_span),
+                                    radius: r,
+                                });
+                            }
+                        }
                     },
                     _ => {}
                 }
@@ -431,6 +682,7 @@ fn parse_gerber_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
     }
     Ok(primitives)
 }
+
 fn parse_svg_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
     let raw_bytes = fs::read(path).map_err(|e| format!("Failed to read SVG: {e}"))?;
     let svg_text = String::from_utf8_lossy(&raw_bytes);
@@ -549,6 +801,7 @@ fn parse_svg_copper(path: &Path) -> Result<Vec<CopperPrimitive>, String> {
     collect(tree.root(), unit_scale, doc_h, &mut primitives);
     Ok(primitives)
 }
+
 pub fn effective_vbit_width(tip_dia: f64, angle_deg: f64, cut_depth: f64) -> f64 {
     let half_rad = (0.5 * angle_deg.clamp(5.0, 120.0)).to_radians();
     tip_dia.max(0.01) + 2.0 * cut_depth.abs() * half_rad.tan()
