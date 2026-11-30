@@ -1,6 +1,6 @@
 Update: fixed rotary tool path not being generated correctly and added an option for spiral path
 
-fixed pad shape too path not being properly generated when gerber files were loaded.
+fixed pad shape path not being properly generated when gerber files were loaded.
 
 fixed UI laggy and slow when small step over and tool size values were selected.
 
