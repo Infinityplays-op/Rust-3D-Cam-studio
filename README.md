@@ -48,5 +48,15 @@ Always verify generated G-code in the 3D simulator and run an air-cut above your
 
 ## License
 
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+This project is licensed under the **GNU General Public License v3.0 or later (GPL-3.0-or-later)** — see the [LICENSE](LICENSE) file for details.
+
+### What this means
+* **Free to use, study, and modify:** You can run, inspect, and adapt this software for any purpose.
+* **Must stay open source:** If you distribute compiled binaries or modified versions of this software, you must make the complete corresponding source code available under the same **GPL-3.0-or-later** license.
+* **No warranty:** This software is distributed in the hope that it will be useful, but without any warranty.
+
+### License History & Third-Party Notices
+* Releases prior to **v0.2.0** *(update this version number if needed)* were distributed under the previous license terms; all subsequent commits and releases are governed by **GPL-3.0-or-later**.
+* Compiled binaries include open-source Rust dependencies licensed under compatible terms (MIT, Apache-2.0, BSD, BSL-1.0, Zlib, MPL-2.0, and OFL-1.1). See [THIRD-PARTY-LICENSES](THIRD-PARTY-LICENSES.html) *(remove if you don't include a generated notice file)* for full attribution details.
+
 
