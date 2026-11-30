@@ -1,4 +1,4 @@
-Update: fixed rotary tool path not being generated correctly and added an option for spiral path
+Update: fixed rotary tool path not being generated correctly and added an option to select spiral path
 
 fixed pad shape path not being properly generated when gerber files were loaded.
 
