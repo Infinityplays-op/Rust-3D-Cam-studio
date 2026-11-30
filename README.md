@@ -56,7 +56,7 @@ This project is licensed under the **GNU General Public License v3.0 or later (G
 * **No warranty:** This software is distributed in the hope that it will be useful, but without any warranty.
 
 ### License History & Third-Party Notices
-* Releases prior to **v0.2.0** *(update this version number if needed)* were distributed under the previous license terms; all subsequent commits and releases are governed by **GPL-3.0-or-later**.
-* Compiled binaries include open-source Rust dependencies licensed under compatible terms (MIT, Apache-2.0, BSD, BSL-1.0, Zlib, MPL-2.0, and OFL-1.1). See [THIRD-PARTY-LICENSES](THIRD-PARTY-LICENSES.html) *(remove if you don't include a generated notice file)* for full attribution details.
+* Releases prior to **v0.2.0**  were distributed under the previous license terms; all subsequent commits and releases are governed by **GPL-3.0-or-later**.
+* Compiled binaries include open-source Rust dependencies licensed under compatible terms (MIT, Apache-2.0, BSD, BSL-1.0, Zlib, MPL-2.0, and OFL-1.1). See [THIRD-PARTY-LICENSES](THIRD-PARTY-LICENSES.html)  for full attribution details.
 
 
