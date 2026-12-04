@@ -1,3 +1,5 @@
+Update: version 0.2.0 adds z probing and bed leveling
+
 Update: fixed rotary tool path not being generated correctly and added an option to select spiral path
 
 fixed pad shape path not being properly generated when gerber files were loaded.
